@@ -136,7 +136,7 @@ resvg = { version = "0.49.0", default-features = false, features = [
     "system-fonts",
     "raster-images",
 ], optional = true }
-skrifa = { version = "0.49.0", default-features = false, features = [
+skrifa = { version = "0.50.0", default-features = false, features = [
     "std",
 ], optional = true }
 
