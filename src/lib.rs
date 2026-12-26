@@ -22,11 +22,15 @@ Rimage is a powerful Rust image optimization library extending `zune_image` crat
 | avif         | dav1d   | ravif   |
 | webp         | webp    | webp    |
 | svg          | resvg   | -       |
+| heic         | heifer  | -       |
 
 > AVIF decoding requires a system-installed `dav1d` (>= 1.3.0) found through
 > pkg-config and only handles still images: grid collages and animated
 > sequences are rejected, 10/12-bit sources are converted to 8-bit output, and
 > ICC profiles are not applied.
+
+> HEIC decoding is behind the `heic` feature, which is off by default: HEVC, the
+> codec inside HEIC, is covered by patents in some countries.
 
 ## Usage
 
