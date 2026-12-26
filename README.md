@@ -321,6 +321,7 @@ For library usage check [Docs.rs](https://docs.rs/rimage/latest/rimage/)
 | bmp          | zune-bmp      | ❌                      | Input only                                           |
 | farbfeld     | zune-farbfeld | zune-farbfeld           |                                                      |
 | hdr          | zune-hdr      | zune-hdr                |                                                      |
+| heic         | heifer        | ❌                      | Input only, Static only, needs the `heic` feature    |
 | jpeg         | zune-jpeg     | mozjpeg or jpeg-encoder | Multifunctional when use mozjpeg encoder             |
 | jpeg-xl      | jxl-oxide     | zune-jpegxl             | Lossless only, Static only                           |
 | png          | zune-png      | oxipng or zune-png      | Static only, Multifunctional when use oxipng encoder |
