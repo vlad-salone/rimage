@@ -107,6 +107,17 @@ fn check_input_limits(
         return Ok(());
     };
 
+    // The extension is not enough here: `decode` recognises HEIC by content.
+    #[cfg(feature = "heic")]
+    let format = match read_prefix(&mut &reader, CONTAINER_HEADER_PROBE_BYTES) {
+        Some(prefix) if decodes_as_heic(path, &prefix) => ImageFormatId::Heic,
+        _ => format,
+    };
+    #[cfg(feature = "heic")]
+    if (&reader).rewind().is_err() {
+        return Ok(());
+    }
+
     let Some((width, height)) = probe_dimensions(reader, format) else {
         return Ok(());
     };
@@ -316,7 +327,7 @@ fn png_dimensions(data: &[u8]) -> Option<(u64, u64)> {
 /// at an offset given in the first eight bytes, so both are reachable from the
 /// front of the file. The bound keeps refusing an oversized input cheap: the
 /// prefix is read, never the payload.
-#[cfg(feature = "limits")]
+#[cfg(any(feature = "limits", feature = "heic"))]
 const CONTAINER_HEADER_PROBE_BYTES: usize = 64 * 1024;
 
 /// Read the width and height from an AVIF `ispe` property box.
@@ -503,7 +514,7 @@ fn tiff_dimensions(data: &[u8]) -> Option<(u64, u64)> {
 /// Returns `None` when nothing could be read. A short read is not an error: a
 /// file too small to hold a header simply is not pre-checked, and the decoder
 /// gets to report the real problem.
-#[cfg(feature = "limits")]
+#[cfg(any(feature = "limits", feature = "heic"))]
 fn read_prefix<R: std::io::Read>(reader: &mut R, limit: usize) -> Option<Vec<u8>> {
     let mut prefix = vec![0u8; limit];
     let mut filled = 0;
@@ -762,11 +773,15 @@ pub fn heic_exif(path: &Path) -> Option<Result<Option<Vec<u8>>, ImageErrors>> {
     {
         use zune_core::bytestream::ZCursor;
 
-        let data = std::fs::read(path).ok()?;
-        let zune_decodes_it = ImageFormat::guess_format(ZCursor::new(&data)).is_some();
+        // The header settles the format, so other inputs are not read in full.
+        let header = read_prefix(&mut File::open(path).ok()?, CONTAINER_HEADER_PROBE_BYTES)?;
+        let zune_decodes_it = ImageFormat::guess_format(ZCursor::new(&header)).is_some();
 
-        (!zune_decodes_it && decodes_as_heic(path, &data))
-            .then(|| rimage::codecs::heic::read_exif(&data))
+        if zune_decodes_it || !decodes_as_heic(path, &header) {
+            return None;
+        }
+
+        Some(rimage::codecs::heic::read_exif(&std::fs::read(path).ok()?))
     }
 
     #[cfg(not(feature = "heic"))]
@@ -1998,6 +2013,27 @@ mod limit_tests {
 
         check_input_limits(Path::new("tests/files/jpg/f1t.jpg"), &matches, output, 1)
             .expect("an ordinary fixture must not be rejected");
+    }
+
+    /// The decoder is chosen by content, so the name must not skip the ceiling.
+    /// Enough images at once leave no memory for any of them.
+    #[cfg(feature = "heic")]
+    #[test]
+    fn a_heic_file_is_checked_whatever_its_name() {
+        let matches = matches_from(&["rimage", "mozjpeg", "photo.jpg"]);
+        let output = rimage::limits::ImageFormatId::Jpeg;
+
+        for name in ["heic", "jpg", "png"] {
+            let path =
+                std::env::temp_dir().join(format!("rimage-limits-{}.{name}", std::process::id()));
+            std::fs::copy("tests/files/heic/rotated.heic", &path).unwrap();
+            let alone = check_input_limits(&path, &matches, output, 1);
+            let crowded = check_input_limits(&path, &matches, output, usize::MAX);
+            std::fs::remove_file(&path).unwrap();
+
+            assert!(alone.is_ok(), "{name}");
+            assert!(crowded.is_err(), "{name}");
+        }
     }
 
     /// A path that does not exist is left for the decoder to report, rather
