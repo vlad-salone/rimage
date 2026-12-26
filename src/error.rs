@@ -723,7 +723,12 @@ pub fn classify_input(
             RimageError::Input(InputError::UnsupportedFormat {
                 path: path.to_path_buf(),
                 format,
-                reason: UnsupportedReason::NotImplemented,
+                // The release binaries are built without the HEIC decoder.
+                reason: if format == ImageFormatId::Heic && !cfg!(feature = "heic") {
+                    UnsupportedReason::FeatureNotEnabled
+                } else {
+                    UnsupportedReason::NotImplemented
+                },
             })
         }
         ImageErrors::ImageDecoderNotIncluded(_) => {
