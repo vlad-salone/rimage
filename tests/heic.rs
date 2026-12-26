@@ -179,6 +179,30 @@ fn a_heic_file_named_jpg_is_converted() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The name must not cost another format the metadata it keeps under its own name.
+#[test]
+fn a_png_file_named_heic_keeps_its_exif() {
+    let dir = scratch("png-named-heic");
+    let source = dir.join("source.png");
+    let png = format!("{}/tests/files/png/f1t.png", env!("CARGO_MANIFEST_DIR"));
+    fs::copy(png, &source).unwrap();
+    let mut metadata = Metadata::new();
+    metadata.set_tag(ExifTag::Make("rimage".to_string()));
+    metadata.write_to_file(&source).unwrap();
+
+    assert_success(&rimage(&dir, "png", "a.heic", &fs::read(&source).unwrap()));
+
+    let copied = Metadata::new_from_path(&dir.join("out/a.png")).unwrap();
+    assert!(
+        copied
+            .get_tag(&ExifTag::Make(String::new()))
+            .next()
+            .is_some()
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn broken_files_are_input_errors_and_leave_no_output() {
     let dir = scratch("broken");
