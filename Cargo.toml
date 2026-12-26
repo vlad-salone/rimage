@@ -100,6 +100,9 @@ avif = [
 ]
 # Enables tiff codec
 tiff = ["dep:tiff"]
+# Enables HEIC input support. Off by default and left out of the release
+# binaries: HEVC, the codec inside HEIC, is covered by patents in some countries
+heic = ["dep:heifer"]
 # Enables SVG input support (rendered via resvg)
 svg = ["dep:resvg", "dep:skrifa"]
 icc = ["dep:lcms2"]
@@ -130,6 +133,9 @@ yuvutils-rs = { version = "0.8", optional = true }
 lcms2 = { version = "6.2", optional = true }
 tiff = { version = "0.11.3", default-features = false, features = [
     "lzw",
+], optional = true }
+heifer = { version = "1.11", default-features = false, features = [
+    "heic",
 ], optional = true }
 resvg = { version = "0.49.0", default-features = false, features = [
     "text",

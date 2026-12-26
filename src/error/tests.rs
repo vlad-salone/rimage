@@ -44,6 +44,19 @@ fn missing_decoder_feature_is_distinguished_from_a_missing_decoder() {
     assert_eq!(classified.kind(), "input.unsupported-format");
 }
 
+/// The release binaries leave the HEIC decoder out, so they must not claim that
+/// it does not exist.
+#[cfg(not(feature = "heic"))]
+#[test]
+fn heic_without_its_feature_asks_for_a_build_with_it() {
+    let error = ImageErrors::ImageDecoderNotImplemented(zune_image::codecs::ImageFormat::Unknown);
+
+    let classified = classify_input(std::path::Path::new("photo.heic"), &error, None);
+
+    assert!(classified.to_string().contains("build time"));
+    assert!(classified.hint().unwrap().contains("heic decoder"));
+}
+
 #[test]
 fn a_resize_refusal_is_an_input_error_not_a_decode_error() {
     let error = ImageErrors::ImageOperationNotImplemented("resize", depth_of_first_supported());

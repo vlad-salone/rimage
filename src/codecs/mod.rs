@@ -2,6 +2,10 @@
 #[cfg(feature = "avif")]
 pub mod avif;
 
+/// HEIC input support
+#[cfg(feature = "heic")]
+pub mod heic;
+
 /// MozJpeg encoding support
 #[cfg(feature = "mozjpeg")]
 pub mod mozjpeg;

@@ -65,6 +65,13 @@ fn avif_cap_matches_spec() {
 }
 
 #[test]
+fn heic_cap_matches_the_decoder_ceiling() {
+    let caps = format_caps(ImageFormatId::Heic);
+    assert_eq!(caps.max_side, u64::MAX);
+    assert_eq!(caps.max_pixels, 1 << 28);
+}
+
+#[test]
 fn formats_without_published_limits_are_unbounded() {
     for format in [
         ImageFormatId::Tiff,
@@ -287,6 +294,7 @@ fn assumed_layouts_are_never_narrower_than_rgb8() {
         ImageFormatId::WebP,
         ImageFormatId::Avif,
         ImageFormatId::Tiff,
+        ImageFormatId::Heic,
         ImageFormatId::Svg,
         ImageFormatId::Other,
     ] {
@@ -319,6 +327,8 @@ fn format_extension_lookup_is_case_insensitive() {
     assert_eq!(ImageFormatId::from_extension("jpeg"), ImageFormatId::Jpeg);
     assert_eq!(ImageFormatId::from_extension("WebP"), ImageFormatId::WebP);
     assert_eq!(ImageFormatId::from_extension("tif"), ImageFormatId::Tiff);
+    assert_eq!(ImageFormatId::from_extension("HEIC"), ImageFormatId::Heic);
+    assert_eq!(ImageFormatId::from_extension("heif"), ImageFormatId::Heic);
     assert_eq!(ImageFormatId::from_extension("svgz"), ImageFormatId::Svg);
     assert_eq!(ImageFormatId::from_extension("qoi"), ImageFormatId::Other);
 }
