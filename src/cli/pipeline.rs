@@ -754,14 +754,19 @@ fn decodes_as_heic(path: &Path, data: &[u8]) -> bool {
 }
 
 /// Raw EXIF of an input that [`decode`] hands to the HEIC decoder, without its
-/// orientation. The outer `None` means the input is not such a file.
+/// orientation. The outer `None` means the input is not such a file, for example
+/// a PNG file named `.heic`, which zune recognises first.
 #[allow(unused_variables)]
 pub fn heic_exif(path: &Path) -> Option<Result<Option<Vec<u8>>, ImageErrors>> {
     #[cfg(feature = "heic")]
     {
-        let data = std::fs::read(path).ok()?;
+        use zune_core::bytestream::ZCursor;
 
-        decodes_as_heic(path, &data).then(|| rimage::codecs::heic::read_exif(&data))
+        let data = std::fs::read(path).ok()?;
+        let zune_decodes_it = ImageFormat::guess_format(ZCursor::new(&data)).is_some();
+
+        (!zune_decodes_it && decodes_as_heic(path, &data))
+            .then(|| rimage::codecs::heic::read_exif(&data))
     }
 
     #[cfg(not(feature = "heic"))]
