@@ -13,9 +13,9 @@ use std::{
 
 use cli::{
     cli,
-    pipeline::{decode, operations},
+    pipeline::{decode, heic_exif, operations},
     utils::{
-        jpeg::{insert_jpeg_exif_app1, read_jpeg_source_metadata},
+        jpeg::{MAX_APP1_PAYLOAD, insert_jpeg_exif_app1, read_jpeg_source_metadata},
         paths::{expand_file_lists, get_paths, paths_equivalent},
         threads,
     },
@@ -24,7 +24,7 @@ use console::{Term, style};
 use filetime::FileTime;
 use indicatif::{DecimalBytes, MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 use indicatif_log_bridge::LogWrapper;
-use little_exif::metadata::Metadata as ExifMetadata;
+use little_exif::{filetype::FileExtension, metadata::Metadata as ExifMetadata};
 use rimage::operations::icc::ApplySRGB;
 use serde::{Deserialize, Serialize};
 use zune_core::{bit_depth::BitDepth, colorspace::ColorSpace};
@@ -1176,7 +1176,7 @@ fn main() -> std::process::ExitCode {
                             }
                         };
 
-                        let (jfif_density, raw_exif_app1, source_is_jpeg) =
+                        let (jfif_density, mut raw_exif_app1, source_is_jpeg) =
                             match jpeg_source_metadata {
                                 Some(metadata) => (
                                     metadata.jfif_density,
@@ -1191,6 +1191,38 @@ fn main() -> std::process::ExitCode {
                             || !SUPPORTS_EXIF.contains(&subcommand)
                         {
                             None
+                        } else if let Some(exif) = heic_exif(&input) {
+                            let output_is_jpeg =
+                                target_format == rimage::limits::ImageFormatId::Jpeg;
+                            // JPEG outputs get the raw EXIF, for the reason above:
+                            // little_exif also rejects valid EXIF of some phones.
+                            // Unlike in a JPEG, it can be too large for a segment.
+                            let parsed = match exif {
+                                Ok(Some(tiff)) if output_is_jpeg => {
+                                    let payload = [b"Exif\0\0", tiff.as_slice()].concat();
+                                    if payload.len() > MAX_APP1_PAYLOAD {
+                                        Err("too large for a JPEG file".to_string())
+                                    } else {
+                                        raw_exif_app1 = Some(payload);
+                                        Ok(None)
+                                    }
+                                }
+                                Ok(Some(tiff)) => {
+                                    ExifMetadata::new_from_vec(&tiff, FileExtension::TIFF)
+                                        .map(Some)
+                                        .map_err(|error| error.to_string())
+                                }
+                                Ok(None) => Ok(None),
+                                Err(error) => Err(error.to_string()),
+                            };
+                            parsed.unwrap_or_else(|error| {
+                                log::warn!(
+                                    "{}: EXIF metadata not copied: {}",
+                                    input.display(),
+                                    error.trim_end()
+                                );
+                                None
+                            })
                         } else {
                             match ExifMetadata::new_from_path(&input) {
                                 Ok(metadata) => Some(metadata),
