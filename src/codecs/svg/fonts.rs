@@ -7,7 +7,7 @@
 //! font: as a last resort the request falls back to whatever face the
 //! system has.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use resvg::usvg;
@@ -26,14 +26,14 @@ const SERIF_SEED_FAMILIES: &[&str] = &[
 
 /// Seed families for the CJK fallback, tried in order while resolving.
 const CJK_SEED_FAMILIES: &[&str] = &[
-    "Microsoft YaHei UI", // Windows
-    "Microsoft YaHei",    // Windows
-    "PingFang SC",        // macOS
-    "Hiragino Sans GB",   // macOS
     "Noto Sans SC",       // Linux
     "Noto Sans CJK SC",   // Linux
     "Source Han Sans",    // Linux
     "Source Han Sans SC", // Linux
+    "Microsoft YaHei UI", // Windows
+    "Microsoft YaHei",    // Windows
+    "PingFang SC",        // macOS
+    "Hiragino Sans GB",   // macOS
     "Noto Sans CJK TC",
     "Noto Sans CJK JP",
     "WenQuanYi Zen Hei",
@@ -61,15 +61,65 @@ struct ResolvedFonts {
     database: Arc<fontdb::Database>,
     /// Face covering CJK codepoints, if the system has one.
     cjk_face: Option<fontdb::ID>,
+    /// Font face IDs indexed by their `usvg::FontKey`.
+    ids: Vec<fontdb::ID>,
+    /// Reverse lookup from a font face ID to its `usvg::FontKey`.
+    keys: HashMap<fontdb::ID, usvg::FontKey>,
+}
+
+impl ResolvedFonts {
+    fn key_for(&self, id: fontdb::ID) -> Option<usvg::FontKey> {
+        self.keys.get(&id).copied()
+    }
+
+    fn id_for(&self, key: usvg::FontKey) -> Option<fontdb::ID> {
+        self.ids.get(usize::try_from(key.0).ok()?).copied()
+    }
+}
+
+/// Font resolver backed by the process-wide system font database.
+///
+/// `usvg` asks the resolver for a face per font specification and for
+/// fallbacks when a selected face lacks a glyph. Keys are the positions of
+/// the faces in [`ResolvedFonts::ids`], which stays stable because the
+/// database is immutable after it is built.
+pub(super) struct SystemFontResolver;
+
+impl usvg::FontResolver for SystemFontResolver {
+    fn select_font(&self, font: &usvg::Font) -> Option<usvg::FontKey> {
+        let fonts = resolved_fonts();
+        let id = select_font(font, &fonts.database)?;
+        fonts.key_for(id)
+    }
+
+    fn select_fallback(
+        &self,
+        c: char,
+        _font: &usvg::Font,
+        used: &[usvg::FontKey],
+    ) -> Option<usvg::FontKey> {
+        let fonts = resolved_fonts();
+        select_fallback(c, used, fonts)
+    }
+
+    fn load(&self, key: usvg::FontKey) -> Option<usvg::FontData> {
+        let fonts = resolved_fonts();
+        let id = fonts.id_for(key)?;
+
+        // Share the font data when it is already in memory, otherwise copy it.
+        match fonts.database.face_source(id)? {
+            (fontdb::Source::Binary(data), index) => Some(usvg::FontData { data, index }),
+            _ => fonts
+                .database
+                .with_face_data(id, |data, index| usvg::FontData::new(data.to_vec(), index)),
+        }
+    }
 }
 
 /// Creates a font resolver that warns about missing fonts and substitutes
 /// system fonts.
-pub(super) fn font_resolver() -> usvg::FontResolver<'static> {
-    usvg::FontResolver {
-        select_font: Box::new(select_font),
-        select_fallback: Box::new(select_fallback),
-    }
+pub(super) fn font_resolver() -> SystemFontResolver {
+    SystemFontResolver
 }
 
 /// Loads system fonts once, resolves the fallback faces and shares the
@@ -107,19 +157,23 @@ fn resolved_fonts() -> &'static ResolvedFonts {
 
         log::debug!("loaded {} font faces from the system", database.len());
 
+        let ids: Vec<fontdb::ID> = database.faces().map(|face| face.id).collect();
+        let keys = ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (*id, usvg::FontKey(index as u64)))
+            .collect();
+
         ResolvedFonts {
             database: Arc::new(database),
             cjk_face,
+            ids,
+            keys,
         }
     })
 }
 
-/// Shares the resolved database with usvg and resvg.
-pub(super) fn system_fontdb() -> Arc<fontdb::Database> {
-    resolved_fonts().database.clone()
-}
-
-fn select_font(font: &usvg::Font, fontdb: &mut Arc<fontdb::Database>) -> Option<fontdb::ID> {
+fn select_font(font: &usvg::Font, fontdb: &fontdb::Database) -> Option<fontdb::ID> {
     let families: Vec<fontdb::Family> = font
         .families()
         .iter()
@@ -175,18 +229,23 @@ fn select_font(font: &usvg::Font, fontdb: &mut Arc<fontdb::Database>) -> Option<
 
 fn select_fallback(
     c: char,
-    exclude_fonts: &[fontdb::ID],
-    fontdb: &mut Arc<fontdb::Database>,
-) -> Option<fontdb::ID> {
-    if is_cjk(c) {
-        let resolved = resolved_fonts()
-            .cjk_face
-            .filter(|id| fontdb.face(*id).is_some() && !exclude_fonts.contains(id))
-            .filter(|id| has_char(fontdb, *id, c));
+    used: &[usvg::FontKey],
+    fonts: &ResolvedFonts,
+) -> Option<usvg::FontKey> {
+    let fontdb = &fonts.database;
 
-        if let Some(id) = resolved {
-            let family = fontdb
-                .face(id)
+    if is_cjk(c) {
+        let resolved = fonts
+            .cjk_face
+            .filter(|id| fontdb.face(*id).is_some())
+            .and_then(|id| fonts.key_for(id))
+            .filter(|key| !used.contains(key))
+            .filter(|key| fonts.id_for(*key).is_some_and(|id| has_char(fontdb, id, c)));
+
+        if let Some(key) = resolved {
+            let family = fonts
+                .id_for(key)
+                .and_then(|id| fontdb.face(id))
                 .and_then(|face| {
                     face.families
                         .iter()
@@ -197,11 +256,48 @@ fn select_fallback(
                 .unwrap_or_else(|| "unknown".into());
 
             log_missing_glyph(c, &family);
-            return Some(id);
+            return Some(key);
         }
     }
 
-    (usvg::FontResolver::default_fallback_selector())(c, exclude_fonts, fontdb)
+    // Mirror usvg's default fallback selector: pick an unused face that has
+    // the same style as the first face already in use and covers the char.
+    let base_key = *used.first()?;
+    let base_face = fontdb.face(fonts.id_for(base_key)?)?;
+
+    for face in fontdb.faces() {
+        let key = fonts.key_for(face.id)?;
+        if used.contains(&key) {
+            continue;
+        }
+
+        if base_face.style != face.style
+            && base_face.weight != face.weight
+            && base_face.stretch != face.stretch
+        {
+            continue;
+        }
+
+        if !has_char(fontdb, face.id, c) {
+            continue;
+        }
+
+        let base_family = base_face
+            .families
+            .iter()
+            .find(|(_, language)| *language == fontdb::Language::English_UnitedStates)
+            .unwrap_or(&base_face.families[0]);
+        let new_family = face
+            .families
+            .iter()
+            .find(|(_, language)| *language == fontdb::Language::English_UnitedStates)
+            .unwrap_or(&face.families[0]);
+
+        log::warn!("Fallback from {} to {}.", base_family.0, new_family.0);
+        return Some(key);
+    }
+
+    None
 }
 
 /// Picks the first serif seed family present on the system.

@@ -102,14 +102,17 @@ fn parse_tree<R: Read>(
         )));
     }
 
-    let mut usvg_options = usvg::Options {
+    let usvg_options = usvg::Options {
         resources_dir,
-        font_resolver: fonts::font_resolver(),
         ..usvg::Options::default()
     };
-    usvg_options.fontdb = fonts::system_fontdb();
+    let font_resolver = fonts::font_resolver();
+    let resolvers = usvg::Resolvers {
+        font: &font_resolver,
+        ..usvg::Resolvers::default()
+    };
 
-    usvg::Tree::from_data(&data, &usvg_options)
+    usvg::Tree::from_data(&data, &usvg_options, &resolvers)
         .map_err(|e| ImageErrors::ImageDecodeErrors(format!("Unable to parse SVG - {e}")))
 }
 
