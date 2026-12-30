@@ -818,12 +818,15 @@ fn resize_plan<'a>(
             return;
         }
 
-        if !downscale && (w <= size.0 || h <= size.1) {
+        // A direction is only allowed when every side moves that way (or stays
+        // the same), so e.g. 100x200 -> 100x100 is still a pure reduction even
+        // though one side is unchanged.
+        if !downscale && (w < size.0 || h < size.1) {
             log::trace!("downscaling disabled, skip resize to {w}x{h} on index {idx}");
             return;
         }
 
-        if !upscale && (w >= size.0 || h >= size.1) {
+        if !upscale && (w > size.0 || h > size.1) {
             log::trace!("upscaling disabled, skip resize to {w}x{h} on index {idx}");
             return;
         }
@@ -1482,6 +1485,44 @@ mod tests {
         assert_eq!(
             run(&["--resize", "400w", "--reduce-only"], 800, 900),
             (1, (400, 450))
+        );
+    }
+
+    #[test]
+    fn direction_flags_allow_a_single_unchanged_side() {
+        // Reducing 100x200 to 100x100 leaves the width unchanged but still
+        // shrinks the image overall, and enlarging it to 100x400 likewise only
+        // grows the height. Neither should be rejected just because one side
+        // happens to stay put.
+        assert_eq!(
+            run(&["--resize", "100x100", "--reduce-only"], 100, 200),
+            (1, (100, 100))
+        );
+        assert_eq!(
+            run(&["--resize", "100x100", "--no-upscale"], 100, 200),
+            (1, (100, 100))
+        );
+        assert_eq!(
+            run(&["--resize", "100x400", "--enlarge-only"], 100, 200),
+            (1, (100, 400))
+        );
+        assert_eq!(
+            run(&["--resize", "100x400", "--no-downscale"], 100, 200),
+            (1, (100, 400))
+        );
+    }
+
+    #[test]
+    fn direction_flags_still_reject_mixed_direction_resizes() {
+        // One side growing and the other shrinking is neither a pure reduction
+        // nor a pure enlargement, so both direction flags must skip it.
+        assert_eq!(
+            run(&["--resize", "200x100", "--reduce-only"], 100, 200),
+            (0, (100, 200))
+        );
+        assert_eq!(
+            run(&["--resize", "200x100", "--enlarge-only"], 100, 200),
+            (0, (100, 200))
         );
     }
 
