@@ -89,17 +89,11 @@ impl OperationsTrait for Quantize {
                     .fold(
                         vec![Channel::new_with_bit_type(channel_len, BitType::U8); 4],
                         |mut acc, (idx, r, g, b, a)| {
-                            // SAFETY: idx is bounded by pixels.len() which equals
-                            // src_width * src_height, and channels are pre-allocated
-                            // with channel_len (= src_width * src_height) bytes of U8.
-                            // Each alias_mut slice therefore has at least idx+1 elements.
-                            unsafe {
-                                debug_assert!(idx < channel_len);
-                                acc[0].alias_mut()[idx] = r;
-                                acc[1].alias_mut()[idx] = g;
-                                acc[2].alias_mut()[idx] = b;
-                                acc[3].alias_mut()[idx] = a;
-                            }
+                            debug_assert!(idx < channel_len);
+                            acc[0].as_bytes_mut()[idx] = r;
+                            acc[1].as_bytes_mut()[idx] = g;
+                            acc[2].as_bytes_mut()[idx] = b;
+                            acc[3].as_bytes_mut()[idx] = a;
 
                             acc
                         },

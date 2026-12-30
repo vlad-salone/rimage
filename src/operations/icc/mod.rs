@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use zune_core::{bit_depth::BitType, colorspace::ColorSpace};
 use zune_image::{
     errors::{ImageErrors, ImageOperationsErrors},
-    frame::Frame,
+    frame::{Endianness, Frame},
     image::Image,
     traits::OperationsTrait,
 };
@@ -103,7 +103,9 @@ impl OperationsTrait for ApplyICC {
                     *frame = Frame::from_u8(&buffer, colorspace, numerator, denominator);
                 }
                 BitType::U16 => {
-                    let mut bytes = frame.u16_to_native_endian();
+                    let mut bytes = frame
+                        .u16_to_u8_endian(Endianness::Native)
+                        .map_err(|e| ImageOperationsErrors::GenericString(format!("{e:?}")))?;
                     t.transform_in_place(&mut bytes);
                     let samples = bytes
                         .as_chunks::<2>()

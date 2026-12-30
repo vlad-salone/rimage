@@ -21,7 +21,6 @@ use cli::{
     },
 };
 use console::{Term, style};
-use filetime::FileTime;
 use indicatif::{DecimalBytes, MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 use indicatif_log_bridge::LogWrapper;
 use little_exif::metadata::Metadata as ExifMetadata;
@@ -1147,7 +1146,8 @@ fn main() -> std::process::ExitCode {
                         // which is truncated to whole seconds for the JSON report and
                         // would stamp the output a fraction of a second early.
                         let preserved_mtime = preserve_timestamps
-                            .then(|| FileTime::from_last_modification_time(&input_metadata));
+                            .then(|| std::fs::Metadata::modified(&input_metadata).ok())
+                            .flatten();
 
                         let input_is_svg = input
                             .extension()
@@ -1306,7 +1306,10 @@ fn main() -> std::process::ExitCode {
                         // hand back an output the user did not ask for and report it as
                         // a success, while abandoning it leaves their original untouched.
                         if let Some(mtime) = preserved_mtime {
-                            fail_pipeline!(state, filetime::set_file_mtime(&temporary.path, mtime)
+                            fail_pipeline!(state, std::fs::set_times(
+                                &temporary.path,
+                                std::fs::FileTimes::new().set_modified(mtime),
+                            )
                                 .map_err(|e| rimage::error::output_io_error(&output, &e)));
                         }
 

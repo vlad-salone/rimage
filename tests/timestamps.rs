@@ -5,9 +5,12 @@
 
 #![cfg(feature = "build-binary")]
 
-use std::{fs, path::Path, process::Command};
-
-use filetime::{FileTime, set_file_mtime};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 /// The modification time to stamp the staged input with.
 ///
@@ -16,13 +19,13 @@ use filetime::{FileTime, set_file_mtime};
 /// tool shows up as a difference. Filesystems differ in the precision they
 /// store (NTFS counts in 100ns ticks, FAT in whole seconds), so no expectation
 /// here is written against this literal — [`stage`] reads the stored value back.
-fn stamp() -> FileTime {
-    FileTime::from_unix_time(946_684_800, 123_456_789)
+fn stamp() -> SystemTime {
+    UNIX_EPOCH + Duration::new(946_684_800, 123_456_789)
 }
 
 /// A copy of the fixture stamped with [`stamp`], an empty output directory
 /// beside it, and the modification time the filesystem actually recorded for it.
-fn stage(dir: &str) -> (String, String, FileTime) {
+fn stage(dir: &str) -> (String, String, SystemTime) {
     let manifest = env!("CARGO_MANIFEST_DIR");
     let inputs = format!("{dir}/in");
     let outputs = format!("{dir}/out");
@@ -32,14 +35,14 @@ fn stage(dir: &str) -> (String, String, FileTime) {
 
     let input = format!("{inputs}/img.png");
     fs::copy(format!("{manifest}/tests/files/png/f1t.png"), &input).unwrap();
-    set_file_mtime(&input, stamp()).unwrap();
+    fs::set_times(&input, fs::FileTimes::new().set_modified(stamp())).unwrap();
     let stored = modification_time(Path::new(&input));
 
     (input, outputs, stored)
 }
 
-fn modification_time(path: &Path) -> FileTime {
-    FileTime::from_last_modification_time(&fs::metadata(path).unwrap())
+fn modification_time(path: &Path) -> SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
 }
 
 /// Encodes the staged fixture into `outputs`, requiring the run to succeed.
