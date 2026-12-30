@@ -57,15 +57,20 @@ impl EncoderTrait for OxiPngEncoder {
         }
 
         // inlined `to_u8` method because its private
-        let colorspace = image.colorspace();
         let data = if image.depth() == BitDepth::Eight {
             image.flatten_frames::<u8>()
         } else if image.depth() == BitDepth::Sixteen {
             image
                 .frames_ref()
                 .iter()
-                .map(|frame| frame.u16_to_big_endian(colorspace))
-                .collect()
+                .map(|frame| {
+                    frame
+                        .u16_to_u8_endian(zune_image::frame::Endianness::Big)
+                        .map_err(|e| {
+                            ImageErrors::EncodeErrors(ImgEncodeErrors::Generic(format!("{e:?}")))
+                        })
+                })
+                .collect::<Result<Vec<_>, ImageErrors>>()?
         } else {
             return Err(ImageErrors::EncodeErrors(ImgEncodeErrors::Generic(
                 format!("{:?} is not supported for oxipng encoding", image.depth()),
