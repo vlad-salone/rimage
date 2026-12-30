@@ -62,12 +62,10 @@ jobs:
             os: windows-2025
             cross: false
             rustflags: -C target-feature=+crt-static
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
-            cross: false
-            rustflags: -A linker_messages
+          # Apple have dropped Intel x86_64 support in macOS Golden Gate (27).
+          # GitHub Actions are dropping macOS Intel x86_64 runners in 2027.
           - target: aarch64-apple-darwin
-            os: macos-15
+            os: macos-latest
             cross: false
 
     env:
@@ -267,7 +265,7 @@ jobs:
   wasm:
     name: wasm32-unknown-emscripten (disabled)
     if: ${{ false }}
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 30
     env:
       CARGO_BUILD_TARGET: wasm32-unknown-emscripten
