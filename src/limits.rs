@@ -74,6 +74,8 @@ impl FormatCaps {
 ///   check passes a file that is then rejected further down with a worse
 ///   message. Both decoders read the header before allocating, so 16384 is
 ///   the size at which the pipeline stops, measured rather than guessed.
+/// - HEIC: the pixel count `heifer` refuses to exceed by default, checked by the
+///   decoder before it allocates.
 /// - Anything absent from this table is unbounded here and left to the memory
 ///   budget plus the codec's own error reporting.
 pub const fn format_caps(format: ImageFormatId) -> FormatCaps {
@@ -87,6 +89,11 @@ pub const fn format_caps(format: ImageFormatId) -> FormatCaps {
             max_side: 65536,
             max_pixels: u64::MAX,
             source: "AVIF spec: AV1 coded image limit at seq_level_idx=31",
+        },
+        ImageFormatId::Heic => FormatCaps {
+            max_side: u64::MAX,
+            max_pixels: 1 << 28,
+            source: "heifer Options::max_pixels default",
         },
         // The zune decoder's own ceiling, which it applies before the codec
         // ever runs; see the module comment above.
@@ -128,6 +135,8 @@ pub enum ImageFormatId {
     Avif,
     /// TIFF, via the `tiff` crate.
     Tiff,
+    /// HEIC, via `heifer`.
+    Heic,
     /// SVG, rasterised via `resvg` / `tiny-skia`.
     Svg,
     /// A format with no specific handling; treated as unconstrained.
@@ -143,6 +152,7 @@ impl ImageFormatId {
             ImageFormatId::WebP => "webp",
             ImageFormatId::Avif => "avif",
             ImageFormatId::Tiff => "tiff",
+            ImageFormatId::Heic => "heic",
             ImageFormatId::Svg => "svg",
             ImageFormatId::Other => "image",
         }
@@ -160,6 +170,11 @@ impl ImageFormatId {
             ImageFormatId::Avif
         } else if ext.eq_ignore_ascii_case("tif") || ext.eq_ignore_ascii_case("tiff") {
             ImageFormatId::Tiff
+        } else if ext.eq_ignore_ascii_case("heic")
+            || ext.eq_ignore_ascii_case("heif")
+            || ext.eq_ignore_ascii_case("hif")
+        {
+            ImageFormatId::Heic
         } else if ext.eq_ignore_ascii_case("svg") || ext.eq_ignore_ascii_case("svgz") {
             ImageFormatId::Svg
         } else {
@@ -204,8 +219,8 @@ impl ImageFormatId {
             ImageFormatId::Png => (BitDepth::Sixteen, ColorSpace::RGBA),
             ImageFormatId::WebP => (BitDepth::Eight, ColorSpace::RGBA),
             // High-bit-depth sources are converted to 8-bit on decode and
-            // alpha is always carried, so the ceiling is 8-bit RGBA.
-            ImageFormatId::Avif => (BitDepth::Eight, ColorSpace::RGBA),
+            // alpha may be carried, so the ceiling is 8-bit RGBA.
+            ImageFormatId::Avif | ImageFormatId::Heic => (BitDepth::Eight, ColorSpace::RGBA),
             ImageFormatId::Tiff => (BitDepth::Sixteen, ColorSpace::RGBA),
             // Rasterised at 8 bits with alpha.
             ImageFormatId::Svg => (BitDepth::Eight, ColorSpace::RGBA),

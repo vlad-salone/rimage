@@ -190,18 +190,6 @@ jobs:
             echo "PKG_CONFIG_ALLOW_CROSS=1"
           } >> "$GITHUB_ENV"
 
-      - name: build release binary
-        shell: bash
-        env:
-          RUSTFLAGS: "-D warnings ${{ matrix.rustflags }}"
-        run: |
-          set -euo pipefail
-          if [[ "${{ matrix.cross }}" == "true" ]]; then
-            cross build --release --all-features --target "${{ matrix.target }}"
-          else
-            cargo build --release --all-features
-          fi
-
       - name: run code tests
         shell: bash
         env:
@@ -222,6 +210,22 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --release --all-features --doc
+
+      # Every feature except `heic`: the published binaries must not contain an
+      # HEVC decoder. This has to come after the tests, which build the binary
+      # with all features at the same path.
+      - name: build release binary
+        shell: bash
+        env:
+          RUSTFLAGS: "-D warnings ${{ matrix.rustflags }}"
+          RELEASE_FEATURES: build-binary,resize,quantization,mozjpeg,oxipng,webp,avif,tiff,svg,threads,metadata,icc,console,limits
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.cross }}" == "true" ]]; then
+            cross build --release --no-default-features --features "$RELEASE_FEATURES" --target "${{ matrix.target }}"
+          else
+            cargo build --release --no-default-features --features "$RELEASE_FEATURES"
+          fi
 
       - name: upload CLI binary
         if: github.event_name != 'pull_request'

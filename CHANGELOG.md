@@ -4,6 +4,10 @@ All notable changes to the Rimage library will be documented in this file.
 
 # Unreleased
 
+### Features
+
+- add HEIC input support through `heifer`, behind a new `heic` feature that is off by default and left out of the release binaries because HEVC is covered by patents in some countries; the rotation stored in the container is applied, and the ICC profile and EXIF are carried over without the EXIF orientation, which would rotate the image twice
+
 ### Dependences
 
 - bump sysinfo and fix errors caused by its breaking changes, etc..

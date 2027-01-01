@@ -26,6 +26,8 @@ fn after_help() -> String {
         "| bmp           | O     | X      |                   |",
         "| farbfeld      | O     | O      |                   |",
         "| hdr           | O     | O      |                   |",
+        #[cfg(feature = "heic")]
+        "| heic          | O     | X      | Static only       |",
         "| jpeg          | O     | O      |                   |",
         "| jpeg_xl(jxl)  | O     | O      |                   |",
         #[cfg(feature = "mozjpeg")]

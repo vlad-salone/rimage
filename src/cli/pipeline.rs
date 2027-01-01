@@ -1,8 +1,14 @@
-#[cfg(any(feature = "avif", feature = "webp", feature = "svg", feature = "tiff"))]
+#[cfg(any(
+    feature = "avif",
+    feature = "heic",
+    feature = "webp",
+    feature = "svg",
+    feature = "tiff"
+))]
 use std::io::{Seek, SeekFrom};
 use std::{collections::BTreeMap, fs::File, path::Path};
 
-#[cfg(feature = "avif")]
+#[cfg(any(feature = "avif", feature = "heic"))]
 use std::io::Read;
 
 #[cfg(feature = "resize")]
@@ -101,6 +107,17 @@ fn check_input_limits(
         return Ok(());
     };
 
+    // The extension is not enough here: `decode` recognises HEIC by content.
+    #[cfg(feature = "heic")]
+    let format = match read_prefix(&mut &reader, CONTAINER_HEADER_PROBE_BYTES) {
+        Some(prefix) if decodes_as_heic(path, &prefix) => ImageFormatId::Heic,
+        _ => format,
+    };
+    #[cfg(feature = "heic")]
+    if (&reader).rewind().is_err() {
+        return Ok(());
+    }
+
     let Some((width, height)) = probe_dimensions(reader, format) else {
         return Ok(());
     };
@@ -132,7 +149,7 @@ fn check_input_limits(
 /// scanned for a byte pattern, because a pattern would also match inside
 /// compressed image data and report the wrong size.
 #[cfg(feature = "limits")]
-fn probe_dimensions<R: std::io::Read>(
+fn probe_dimensions<R: std::io::Read + std::io::Seek>(
     mut reader: R,
     format: rimage::limits::ImageFormatId,
 ) -> Option<(u64, u64)> {
@@ -173,6 +190,13 @@ fn probe_dimensions<R: std::io::Read>(
         ImageFormatId::Tiff => {
             let prefix = read_prefix(&mut reader, CONTAINER_HEADER_PROBE_BYTES)?;
             tiff_dimensions(&prefix)
+        }
+        // The first `ispe` box of a phone photo is the size of one tile, so the
+        // AVIF probe does not fit: let heifer resolve the size of the whole image.
+        #[cfg(feature = "heic")]
+        ImageFormatId::Heic => {
+            let info = heifer::read_info_reader(reader).ok()?;
+            Some((u64::from(info.width), u64::from(info.height)))
         }
         _ => None,
     }
@@ -303,7 +327,7 @@ fn png_dimensions(data: &[u8]) -> Option<(u64, u64)> {
 /// at an offset given in the first eight bytes, so both are reachable from the
 /// front of the file. The bound keeps refusing an oversized input cheap: the
 /// prefix is read, never the payload.
-#[cfg(feature = "limits")]
+#[cfg(any(feature = "limits", feature = "heic"))]
 const CONTAINER_HEADER_PROBE_BYTES: usize = 64 * 1024;
 
 /// Read the width and height from an AVIF `ispe` property box.
@@ -490,7 +514,7 @@ fn tiff_dimensions(data: &[u8]) -> Option<(u64, u64)> {
 /// Returns `None` when nothing could be read. A short read is not an error: a
 /// file too small to hold a header simply is not pre-checked, and the decoder
 /// gets to report the real problem.
-#[cfg(feature = "limits")]
+#[cfg(any(feature = "limits", feature = "heic"))]
 fn read_prefix<R: std::io::Read>(reader: &mut R, limit: usize) -> Option<Vec<u8>> {
     let mut prefix = vec![0u8; limit];
     let mut filled = 0;
@@ -603,7 +627,13 @@ fn decode_with_fallback(
 ) -> Result<Image, ImageErrors> {
     {
         if matches!(e, ImageErrors::ImageDecoderNotImplemented(_)) {
-            #[cfg(any(feature = "avif", feature = "webp", feature = "svg", feature = "tiff"))]
+            #[cfg(any(
+                feature = "avif",
+                feature = "heic",
+                feature = "webp",
+                feature = "svg",
+                feature = "tiff"
+            ))]
             let mut file = File::open(path)?;
 
             #[cfg(feature = "svg")]
@@ -656,6 +686,22 @@ fn decode_with_fallback(
                 file.seek(SeekFrom::Start(0))?;
             }
 
+            #[cfg(feature = "heic")]
+            {
+                let mut file_content = vec![];
+
+                file.read_to_end(&mut file_content)?;
+                file.seek(SeekFrom::Start(0))?;
+
+                if decodes_as_heic(path, &file_content) {
+                    use rimage::codecs::heic::HeicDecoder;
+
+                    let decoder = HeicDecoder::try_new(file_content.as_slice())?;
+
+                    return Image::from_decoder(decoder);
+                }
+            }
+
             #[cfg(feature = "webp")]
             {
                 if path
@@ -695,6 +741,51 @@ fn decode_with_fallback(
 
         Err(e)
     }
+}
+
+/// Whether [`decode`] hands this file to the HEIC decoder.
+///
+/// HEIC files are often named `.jpg`, so the content decides.
+/// The extension only adds files too damaged to be recognised, so that the error
+/// is the HEIC decoder's and not "unsupported format".
+#[cfg(feature = "heic")]
+fn decodes_as_heic(path: &Path, data: &[u8]) -> bool {
+    use rimage::limits::ImageFormatId;
+
+    #[cfg(feature = "avif")]
+    if rimage::codecs::avif::is_avif(data) {
+        return false;
+    }
+
+    rimage::codecs::heic::is_heic(data)
+        || path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ImageFormatId::from_extension(ext) == ImageFormatId::Heic)
+}
+
+/// Raw EXIF of an input that [`decode`] hands to the HEIC decoder, without its
+/// orientation. The outer `None` means the input is not such a file, for example
+/// a PNG file named `.heic`, which zune recognises first.
+#[allow(unused_variables)]
+pub fn heic_exif(path: &Path) -> Option<Result<Option<Vec<u8>>, ImageErrors>> {
+    #[cfg(feature = "heic")]
+    {
+        use zune_core::bytestream::ZCursor;
+
+        // The header settles the format, so other inputs are not read in full.
+        let header = read_prefix(&mut File::open(path).ok()?, CONTAINER_HEADER_PROBE_BYTES)?;
+        let zune_decodes_it = ImageFormat::guess_format(ZCursor::new(&header)).is_some();
+
+        if zune_decodes_it || !decodes_as_heic(path, &header) {
+            return None;
+        }
+
+        Some(rimage::codecs::heic::read_exif(&std::fs::read(path).ok()?))
+    }
+
+    #[cfg(not(feature = "heic"))]
+    None
 }
 
 /// Turn a decode failure into the structured, side-tagged form the CLI reports.
@@ -1794,6 +1885,18 @@ mod limit_tests {
         assert!(avif_dimensions(&data).is_none());
     }
 
+    /// The size to compare with the ceiling is the one of the decoded picture:
+    /// the fixture is coded as 96x64 and turned by its container.
+    #[cfg(feature = "heic")]
+    #[test]
+    fn a_heic_probe_reads_the_dimensions_of_the_decoded_picture() {
+        let file = File::open("tests/files/heic/rotated.heic").unwrap();
+
+        let probed = probe_dimensions(file, rimage::limits::ImageFormatId::Heic);
+
+        assert_eq!(probed, Some((64, 96)));
+    }
+
     /// TIFF stores its dimensions in an IFD reached through an offset in the
     /// header, so the tag walk has to follow that offset rather than scan.
     #[test]
@@ -1910,6 +2013,27 @@ mod limit_tests {
 
         check_input_limits(Path::new("tests/files/jpg/f1t.jpg"), &matches, output, 1)
             .expect("an ordinary fixture must not be rejected");
+    }
+
+    /// The decoder is chosen by content, so the name must not skip the ceiling.
+    /// Enough images at once leave no memory for any of them.
+    #[cfg(feature = "heic")]
+    #[test]
+    fn a_heic_file_is_checked_whatever_its_name() {
+        let matches = matches_from(&["rimage", "mozjpeg", "photo.jpg"]);
+        let output = rimage::limits::ImageFormatId::Jpeg;
+
+        for name in ["heic", "jpg", "png"] {
+            let path =
+                std::env::temp_dir().join(format!("rimage-limits-{}.{name}", std::process::id()));
+            std::fs::copy("tests/files/heic/rotated.heic", &path).unwrap();
+            let alone = check_input_limits(&path, &matches, output, 1);
+            let crowded = check_input_limits(&path, &matches, output, usize::MAX);
+            std::fs::remove_file(&path).unwrap();
+
+            assert!(alone.is_ok(), "{name}");
+            assert!(crowded.is_err(), "{name}");
+        }
     }
 
     /// A path that does not exist is left for the decoder to report, rather

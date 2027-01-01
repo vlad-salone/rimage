@@ -178,6 +178,14 @@ fn skip_remaining(
     Ok(())
 }
 
+/// Largest payload of a JPEG segment.
+///
+/// The segment length field covers its own two bytes. Checking against
+/// `u16::MAX` directly would let a 65534/65535-byte payload through and overflow
+/// `payload_len + 2`: a panic in debug builds and a wrapped, malformed length in
+/// release.
+pub const MAX_APP1_PAYLOAD: usize = u16::MAX as usize - 2;
+
 /// Inserts a raw EXIF APP1 payload into an encoded JPEG file, right after
 /// the SOI marker.
 ///
@@ -193,12 +201,6 @@ pub fn insert_jpeg_exif_app1(path: &Path, exif_payload: &[u8]) -> io::Result<()>
             "encoded output is not a JPEG",
         ));
     }
-
-    // The segment length field covers its own two bytes, so the largest
-    // payload that fits is 65533. Checking against `u16::MAX` directly would
-    // let a 65534/65535-byte payload through and overflow `payload_len + 2` —
-    // a panic in debug builds and a wrapped, malformed length in release.
-    const MAX_APP1_PAYLOAD: usize = u16::MAX as usize - 2;
 
     if exif_payload.len() > MAX_APP1_PAYLOAD {
         return Err(io::Error::new(
